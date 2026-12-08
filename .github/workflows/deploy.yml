@@ -1,4 +1,4 @@
-name: Deploy FormFlow
+name: Build, Push to Docker Hub, and Deploy via SSH
 
 on:
   push:
@@ -6,9 +6,54 @@ on:
       - main
 
 jobs:
-  deploy:
-    runs-on: self-hosted
+  build-and-deploy:
+    runs-on: ubuntu-latest
     steps:
-      - name: Deploy application
-        run: /home/Capstone-formflow/Capstone_Project_Formflow/deploy.sh
-        
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set short commit SHA tag
+        id: meta
+        run: echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/formflow-backend:${{ steps.meta.outputs.short_sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/formflow-backend:latest
+
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/formflow-frontend:${{ steps.meta.outputs.short_sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/formflow-frontend:latest
+
+      - name: Deploy to Azure VM over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            set -euo pipefail
+            cd /home/Capstone-formflow/Capstone_Project_Formflow
+            git fetch origin main
+            git reset --hard origin/main
+            echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
+            export IMAGE_TAG="${{ steps.meta.outputs.short_sha }}"
+            docker compose pull backend frontend
+            docker compose up -d --no-build
+            docker compose ps
+            curl -fsS http://localhost/api/health
