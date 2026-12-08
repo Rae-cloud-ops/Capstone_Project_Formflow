@@ -1,0 +1,13 @@
+name: Deploy FormFlow
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    steps:
+      - name: Deploy application
+        run: bash /home/formflow/Capstone_Project_Formflow/deploy.sh
